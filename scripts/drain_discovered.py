@@ -95,7 +95,7 @@ def append_log(text: str) -> None:
             f.write("\n")
 
 
-def run_batch(limit: int) -> dict:
+def run_batch(limit: int, timeout: int = 3600) -> dict:
     STABLE_TMPDIR.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     stable = str(STABLE_TMPDIR.resolve())
@@ -109,19 +109,32 @@ def run_batch(limit: int) -> dict:
     cmd = [str(PY), "-m", "mfl_brain", "crawl", "--config", CFG,
            "--no-walk", "--order", "path", "--ext", "pdf",
            "--limit", str(limit)]
-    proc = subprocess.run(cmd, cwd=str(REPO), env=env, capture_output=True,
-                          text=True, timeout=3600)
+    timed_out = False
+    try:
+        proc = subprocess.run(cmd, cwd=str(REPO), env=env, capture_output=True,
+                              text=True, timeout=timeout)
+        stdout, stderr, rc = proc.stdout, proc.stderr, proc.returncode
+    except subprocess.TimeoutExpired as exc:
+        timed_out = True
+        stdout = exc.stdout or ""
+        stderr = exc.stderr or ""
+        if isinstance(stdout, bytes):
+            stdout = stdout.decode("utf-8", "replace")
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", "replace")
+        stderr += f"\n[drain] batch exceeded {timeout}s budget; terminated"
+        rc = -1
     elapsed = time.time() - started
     after = snapshot()
     check = verify_new(batch_start_ts)
 
     entry = {
         "event": "gs576_batch", "at": ts(), "limit": limit,
-        "elapsed_s": round(elapsed, 1), "rc": proc.returncode,
+        "elapsed_s": round(elapsed, 1), "rc": rc, "timed_out": timed_out,
         "command": " ".join(cmd), "tmpdir": stable,
         "before": before, "after": after, "text_check": check,
-        "crawl_stdout": proc.stdout.strip()[-2000:],
-        "crawl_stderr": proc.stderr.strip()[-2000:],
+        "crawl_stdout": stdout.strip()[-2000:],
+        "crawl_stderr": stderr.strip()[-2000:],
     }
     append_log("=== GS576 BATCH " + entry["at"] + " ===\n"
                + json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
@@ -136,6 +149,8 @@ def main() -> int:
     ap.add_argument("--verify-only", action="store_true",
                     help="snapshot counts and verify recently extracted text, no crawl")
     ap.add_argument("--verify-window-s", type=int, default=86400)
+    ap.add_argument("--batch-timeout", type=int, default=3600,
+                    help="max seconds per crawl batch before it is terminated")
     args = ap.parse_args()
     if args.limit < 1 or args.limit > args.max_limit:
         print(f"limit must be 1..{args.max_limit}", file=sys.stderr)
@@ -152,7 +167,7 @@ def main() -> int:
         return 0
 
     for i in range(args.batches):
-        e = run_batch(args.limit)
+        e = run_batch(args.limit, timeout=args.batch_timeout)
         b, a = e["before"], e["after"]
         print(json.dumps({
             "batch": i + 1, "at": e["at"], "rc": e["rc"],
