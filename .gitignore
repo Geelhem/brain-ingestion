@@ -27,6 +27,7 @@ htmlcov/
 
 # Pipeline state — contains file paths, content hashes, and PII
 .ingest-state/
+.tmp-ocr/
 *.db
 *.db-journal
 *.db-wal
