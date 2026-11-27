@@ -72,13 +72,13 @@ def verify_new(since: float, sample: int = 5) -> dict:
     ).fetchall()
     checked, bad, no_chunks = [], [], []
     for path, _u in rows:
-        chunk = con.execute(
-            "SELECT text FROM chunks WHERE file_path=? ORDER BY seq LIMIT 1", (path,)
-        ).fetchone()
-        if chunk is None:
+        parts = con.execute(
+            "SELECT text FROM chunks WHERE file_path=? ORDER BY seq", (path,)
+        ).fetchall()
+        if not parts:
             no_chunks.append(path)
             continue
-        reason = bad_text(chunk[0])
+        reason = bad_text("\n\n".join(p[0] for p in parts))
         checked.append(path)
         if reason:
             bad.append((path, reason))
@@ -133,10 +133,23 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=50)
     ap.add_argument("--batches", type=int, default=1)
     ap.add_argument("--max-limit", type=int, default=50)
+    ap.add_argument("--verify-only", action="store_true",
+                    help="snapshot counts and verify recently extracted text, no crawl")
+    ap.add_argument("--verify-window-s", type=int, default=86400)
     args = ap.parse_args()
     if args.limit < 1 or args.limit > args.max_limit:
         print(f"limit must be 1..{args.max_limit}", file=sys.stderr)
         return 2
+
+    if args.verify_only:
+        before = snapshot()
+        check = verify_new(time.time() - args.verify_window_s, sample=20)
+        entry = {"event": "gs576_verify", "at": ts(), "snapshot": before,
+                 "text_check": check, "window_s": args.verify_window_s}
+        append_log("=== GS576 VERIFY " + entry["at"] + " ===\n"
+                   + json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
+        print(json.dumps(entry, ensure_ascii=False))
+        return 0
 
     for i in range(args.batches):
         e = run_batch(args.limit)
