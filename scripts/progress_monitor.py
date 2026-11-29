@@ -236,7 +236,12 @@ def main() -> int:
             print(f"║    {enabled} {name:22s} {path:42s}  ║")
         # Show last log line for activity feedback
         try:
-            with open("/tmp/anonymise.log") as f:
+            # /tmp/anonymise.log was the old path and is cleared on reboot.
+            # The live worker writes to logs/anonymise.log under the repo.
+            log_path = ROOT / "logs" / "anonymise.log"
+            if not log_path.exists():
+                log_path = ROOT / "logs" / "launchd-anonymise.out.log"
+            with open(log_path, errors="replace") as f:
                 lines = f.readlines()
             last_log = lines[-1].strip() if lines else "(no log)"
             if len(last_log) > 60:
