@@ -260,6 +260,14 @@ def _apple_fm_ok() -> bool:
     return fm_available_cache
 
 
+# Circuit breaker: an abandoned Apple FM thread cannot be killed, so repeated
+# native hangs would leak threads forever. After N consecutive timeouts we
+# stop attempting the Apple tier for the rest of this process.
+_apple_fm_disabled = False
+_apple_consecutive_timeouts = 0
+_APPLE_TIMEOUT_DISABLE_THRESHOLD = 5
+
+
 def _apple_fm_find_pii(text: str, use_pcc: bool, timeout: int = 10) -> list[dict[str, str]]:
     """Run one Apple Foundation Models redaction call.
 
@@ -274,6 +282,10 @@ def _apple_fm_find_pii(text: str, use_pcc: bool, timeout: int = 10) -> list[dict
     thread after `timeout` seconds so one stuck call cannot freeze the worker.
     """
     import asyncio
+
+    global _apple_fm_disabled, _apple_consecutive_timeouts
+    if _apple_fm_disabled:
+        raise RuntimeError("Apple FM disabled after repeated timeouts")
 
     if not _apple_fm_ok():
         raise RuntimeError("Apple Foundation Model unavailable")
@@ -300,9 +312,13 @@ def _apple_fm_find_pii(text: str, use_pcc: bool, timeout: int = 10) -> list[dict
     t.start()
     t.join(timeout + 2)
     if t.is_alive():
+        _apple_consecutive_timeouts += 1
+        if _apple_consecutive_timeouts >= _APPLE_TIMEOUT_DISABLE_THRESHOLD:
+            _apple_fm_disabled = True
         raise TimeoutError(f"apple fm call exceeded {timeout}s")
     if "error" in out:
         raise out["error"]
+    _apple_consecutive_timeouts = 0
     return out.get("items", [])
 
 
